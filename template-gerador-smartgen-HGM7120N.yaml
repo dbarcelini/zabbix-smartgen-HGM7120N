@@ -1,0 +1,1108 @@
+zabbix_export:
+  version: '7.4'
+  template_groups:
+    - uuid: '7a1b2c3d4e5f4a6b8c9d0e1f2a3b4c5d'
+      name: 'Templates/Power'
+  templates:
+    - uuid: '8b2c3d4e5f6a4b7c9d0e1f2a3b4c5d6e'
+      template: 'SmartGen HGM7120N Modbus TCP'
+      name: 'SmartGen HGM7120N Modbus TCP'
+      description: |
+        Monitoramento completo do controlador de motogerador SmartGen HGM7120N (Firmware V46.13.25) via Modbus TCP.
+        Requer o script /usr/lib/zabbix/externalscripts/coleta_hgm7120n.py no Zabbix Server ou Proxy.
+      groups:
+        - name: 'Templates/Power'
+      items:
+        # ======================================================================
+        # MASTER ITEM (COLETA ÚNICA JSON VIA EXTERNAL CHECK)
+        # ======================================================================
+        - uuid: 'a1b2c3d4e5f640018001000000000001'
+          name: 'SmartGen: Coleta Bruta JSON'
+          type: EXTERNAL
+          key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          delay: 30s
+          history: '0'
+          trends: '0'
+          value_type: TEXT
+          description: 'Item mestre que executa o script Python e coleta todo o payload JSON do controlador.'
+          tags:
+            - tag: component
+              value: raw
+
+        # ======================================================================
+        # DEPENDENT ITEMS - STATUS, OPERAÇÃO E ALARMES
+        # ======================================================================
+        - uuid: 'a1b2c3d4e5f640018001000000000002'
+          name: 'SmartGen: Status Comunicação Modbus'
+          type: DEPENDENT
+          key: smartgen.status
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          description: 'Indica se a última coleta Modbus TCP obteve sucesso (1 = Online, 0 = Falha).'
+          valuemap:
+            name: 'SmartGen Status Comunicacao'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.status
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: status
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000001'
+              expression: 'max(/SmartGen HGM7120N Modbus TCP/smartgen.status,#2)=0'
+              name: 'SmartGen: Falha de comunicação Modbus TCP com o controlador'
+              priority: HIGH
+              description: 'O Zabbix Proxy não conseguiu ler os registradores Modbus na porta 502.'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000003'
+          name: 'SmartGen: Modo de Operação'
+          type: DEPENDENT
+          key: smartgen.operacao.modo
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          description: 'Modo selecionado no painel do controlador (1=Stop, 2=Manual, 3=Auto, 4=Teste).'
+          valuemap:
+            name: 'SmartGen Modo Operacao'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.operacao.modo_codigo
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: operacao
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000002'
+              expression: 'last(/SmartGen HGM7120N Modbus TCP/smartgen.operacao.modo)<>3'
+              name: 'SmartGen: Controlador fora do modo Automático ({ITEM.LASTVALUE})'
+              priority: HIGH
+              description: 'O controlador não está em modo Auto (pode estar em Stop ou Manual), impedindo partida automática em caso de queda de energia.'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000004'
+          name: 'SmartGen: Gerador em Operação'
+          type: DEPENDENT
+          key: smartgen.operacao.rodando
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          description: 'Indica se o motogerador está ligado em rotação nominal (1 = Em Operação, 0 = Parado).'
+          valuemap:
+            name: 'SmartGen Estado Gerador'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.operacao.gerador_rodando
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: operacao
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000003'
+              expression: 'last(/SmartGen HGM7120N Modbus TCP/smartgen.operacao.rodando)=1'
+              name: 'SmartGen: Motogerador em funcionamento assumindo carga'
+              priority: HIGH
+              description: 'O motogerador foi acionado e está operando acima de 400 RPM.'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000005'
+          name: 'SmartGen: Alarme Crítico de Desligamento (Shutdown)'
+          type: DEPENDENT
+          key: smartgen.operacao.alarme_shutdown
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          description: 'Consolida os registradores 3 a 15 de falhas críticas de desligamento do controlador.'
+          valuemap:
+            name: 'SmartGen Alarme Estado'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.operacao.alarme_desligamento
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: alarme
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000004'
+              expression: 'last(/SmartGen HGM7120N Modbus TCP/smartgen.operacao.alarme_shutdown)=1'
+              name: 'SmartGen: ALARME CRÍTICO DE DESLIGAMENTO (Shutdown ativo)'
+              priority: DISASTER
+              description: 'Falha crítica ativa no controlador (sobrevelocidade, baixa pressão de óleo, alta temperatura, falha de partida ou emergência).'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000006'
+          name: 'SmartGen: Alarme de Aviso (Warning)'
+          type: DEPENDENT
+          key: smartgen.operacao.alarme_warning
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          description: 'Consolida os registradores 16 a 25 de alertas preventivos (Warning) do controlador.'
+          valuemap:
+            name: 'SmartGen Alarme Estado'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.operacao.alarme_aviso
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: alarme
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000005'
+              expression: 'last(/SmartGen HGM7120N Modbus TCP/smartgen.operacao.alarme_warning)=1'
+              name: 'SmartGen: Alarme de Aviso (Warning) ativo no controlador'
+              priority: WARNING
+              description: 'Alerta preventivo ativo no painel do controlador SmartGen.'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000007'
+          name: 'SmartGen: Versão de Firmware'
+          type: DEPENDENT
+          key: smartgen.identificacao.firmware
+          delay: '0'
+          history: 30d
+          trends: '0'
+          value_type: CHAR
+          description: 'Versão de firmware lida dos registradores 218 a 220 do controlador.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.identificacao.firmware
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: info
+
+        # ======================================================================
+        # DEPENDENT ITEMS - REDE ELÉTRICA (MAINS / CONCESSIONÁRIA - ENTRADA)
+        # ======================================================================
+        - uuid: 'a1b2c3d4e5f640018001000000000008'
+          name: 'Rede Elétrica: Tensão Fase A (L1-N)'
+          type: DEPENDENT
+          key: smartgen.rede.tensao_fase_a
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão fase-neutro L1 da concessionária (Reg 58).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rede_eletrica.tensao_fase_a_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: rede
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000006'
+              expression: 'last(/SmartGen HGM7120N Modbus TCP/smartgen.rede.tensao_fase_a)<90'
+              name: 'Rede Elétrica: Queda de tensão na concessionária (Fase A: {ITEM.LASTVALUE})'
+              priority: HIGH
+              description: 'Tensão da concessionária abaixo de 90V indicando falta de energia na rede elétrica.'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000009'
+          name: 'Rede Elétrica: Tensão Fase B (L2-N)'
+          type: DEPENDENT
+          key: smartgen.rede.tensao_fase_b
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão fase-neutro L2 da concessionária (Reg 59).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rede_eletrica.tensao_fase_b_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: rede
+
+        - uuid: 'a1b2c3d4e5f640018001000000000010'
+          name: 'Rede Elétrica: Tensão Fase C (L3-N)'
+          type: DEPENDENT
+          key: smartgen.rede.tensao_fase_c
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão fase-neutro L3 da concessionária (Reg 60).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rede_eletrica.tensao_fase_c_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: rede
+
+        - uuid: 'a1b2c3d4e5f640018001000000000011'
+          name: 'Rede Elétrica: Tensão Linha A-B (L1-2)'
+          type: DEPENDENT
+          key: smartgen.rede.tensao_linha_ab
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão de linha entre fases L1 e L2 da concessionária (Reg 55).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rede_eletrica.tensao_linha_ab_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: rede
+
+        - uuid: 'a1b2c3d4e5f640018001000000000012'
+          name: 'Rede Elétrica: Tensão Linha B-C (L2-3)'
+          type: DEPENDENT
+          key: smartgen.rede.tensao_linha_bc
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão de linha entre fases L2 e L3 da concessionária (Reg 56).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rede_eletrica.tensao_linha_bc_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: rede
+
+        - uuid: 'a1b2c3d4e5f640018001000000000013'
+          name: 'Rede Elétrica: Tensão Linha C-A (L3-1)'
+          type: DEPENDENT
+          key: smartgen.rede.tensao_linha_ca
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão de linha entre fases L3 e L1 da concessionária (Reg 57).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rede_eletrica.tensao_linha_ca_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: rede
+
+        - uuid: 'a1b2c3d4e5f640018001000000000014'
+          name: 'Rede Elétrica: Frequência'
+          type: DEPENDENT
+          key: smartgen.rede.frequencia
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: Hz
+          description: 'Frequência da rede elétrica da concessionária (Reg 64 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rede_eletrica.frequencia_hz
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: rede
+
+        # ======================================================================
+        # DEPENDENT ITEMS - GERADOR (SAÍDA: TENSÃO, CORRENTE, POTÊNCIA E ENERGIA)
+        # ======================================================================
+        - uuid: 'a1b2c3d4e5f640018001000000000015'
+          name: 'Gerador: Tensão Fase A (GEN L1)'
+          type: DEPENDENT
+          key: smartgen.gerador.tensao_fase_a
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão fase-neutro L1 gerada na saída do alternador (Reg 78).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.tensao_fase_a_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000016'
+          name: 'Gerador: Tensão Fase B (GEN L2)'
+          type: DEPENDENT
+          key: smartgen.gerador.tensao_fase_b
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão fase-neutro L2 gerada na saída do alternador (Reg 79).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.tensao_fase_b_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000017'
+          name: 'Gerador: Tensão Fase C (GEN L3)'
+          type: DEPENDENT
+          key: smartgen.gerador.tensao_fase_c
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão fase-neutro L3 gerada na saída do alternador (Reg 80).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.tensao_fase_c_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000018'
+          name: 'Gerador: Tensão Linha A-B (GEN L1-2)'
+          type: DEPENDENT
+          key: smartgen.gerador.tensao_linha_ab
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão de linha entre fases L1-L2 produzida pelo gerador (Reg 75).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.tensao_linha_ab_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000019'
+          name: 'Gerador: Tensão Linha B-C (GEN L2-3)'
+          type: DEPENDENT
+          key: smartgen.gerador.tensao_linha_bc
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão de linha entre fases L2-L3 produzida pelo gerador (Reg 76).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.tensao_linha_bc_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000020'
+          name: 'Gerador: Tensão Linha C-A (GEN L3-1)'
+          type: DEPENDENT
+          key: smartgen.gerador.tensao_linha_ca
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: V
+          description: 'Tensão de linha entre fases L3-L1 produzida pelo gerador (Reg 77).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.tensao_linha_ca_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000021'
+          name: 'Gerador: Frequência'
+          type: DEPENDENT
+          key: smartgen.gerador.frequencia
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: Hz
+          description: 'Frequência de saída do gerador (Reg 84 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.frequencia_hz
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000022'
+          name: 'Gerador: Corrente Fase A (L1)'
+          type: DEPENDENT
+          key: smartgen.gerador.corrente_a
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: A
+          description: 'Corrente drenada pela carga na Fase A (Reg 95 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.corrente_fase_a_a
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000023'
+          name: 'Gerador: Corrente Fase B (L2)'
+          type: DEPENDENT
+          key: smartgen.gerador.corrente_b
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: A
+          description: 'Corrente drenada pela carga na Fase B (Reg 96 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.corrente_fase_b_a
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000024'
+          name: 'Gerador: Corrente Fase C (L3)'
+          type: DEPENDENT
+          key: smartgen.gerador.corrente_c
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: A
+          description: 'Corrente drenada pela carga na Fase C (Reg 97 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.corrente_fase_c_a
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000025'
+          name: 'Gerador: Potência Ativa Total'
+          type: DEPENDENT
+          key: smartgen.gerador.potencia_ativa_total
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: kW
+          description: 'Potência ativa trifásica total entregue à carga (Reg 109 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.potencia_ativa_total_kw
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000026'
+          name: 'Gerador: Potência Aparente Total'
+          type: DEPENDENT
+          key: smartgen.gerador.potencia_aparente_total
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: kVA
+          description: 'Potência aparente trifásica total entregue à carga (Reg 125 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.potencia_aparente_total_kva
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000027'
+          name: 'Gerador: Fator de Potência Total'
+          type: DEPENDENT
+          key: smartgen.gerador.fator_potencia
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          description: 'Fator de potência médio trifásico (Reg 130 / 100).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.fator_potencia_total
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        - uuid: 'a1b2c3d4e5f640018001000000000028'
+          name: 'Gerador: Energia Ativa Acumulada'
+          type: DEPENDENT
+          key: smartgen.gerador.energia_kwh
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: kWh
+          description: 'Totalizador acumulado de energia ativa produzida (Reg 203 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.gerador.energia_ativa_kwh
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: gerador
+
+        # ======================================================================
+        # DEPENDENT ITEMS - MOTOR, BATERIA 12V E SENSORES
+        # ======================================================================
+        - uuid: 'a1b2c3d4e5f640018001000000000029'
+          name: 'Motor: Rotação (RPM)'
+          type: DEPENDENT
+          key: smartgen.motor.rpm
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: rpm
+          description: 'Rotação do motor diesel em RPM (Reg 141).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.motor.rotacao_rpm
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: motor
+
+        - uuid: 'a1b2c3d4e5f640018001000000000030'
+          name: 'Motor: Tensão da Bateria (12V)'
+          type: DEPENDENT
+          key: smartgen.motor.bateria_v
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: V
+          description: 'Tensão do banco de baterias de partida 12V (Reg 142 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.motor.bateria_tensao_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: motor
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000007'
+              expression: 'last(/SmartGen HGM7120N Modbus TCP/smartgen.motor.bateria_v)<{$SMARTGEN.BAT.MIN}'
+              name: 'Motor: Tensão da bateria baixa ({ITEM.LASTVALUE} < {$SMARTGEN.BAT.MIN}V)'
+              priority: HIGH
+              description: 'Banco de bateria 12V abaixo do limite seguro. Risco de falha na partida do motogerador.'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000031'
+          name: 'Motor: Tensão do Alternador de Carga (D+)'
+          type: DEPENDENT
+          key: smartgen.motor.alternador_v
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: V
+          description: 'Tensão de carregamento gerada pelo alternador do motor D+ (Reg 143 / 10).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.motor.alternador_carga_v
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: motor
+
+        - uuid: 'a1b2c3d4e5f640018001000000000032'
+          name: 'Motor: Temperatura da Água'
+          type: DEPENDENT
+          key: smartgen.motor.temp_agua
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: °C
+          description: 'Temperatura do líquido de arrefecimento do motor (Reg 149).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.motor.temperatura_agua_c
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: motor
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000008'
+              expression: 'last(/SmartGen HGM7120N Modbus TCP/smartgen.motor.temp_agua)>{$SMARTGEN.TEMP.WARN}'
+              name: 'Motor: Temperatura da água elevada ({ITEM.LASTVALUE} > {$SMARTGEN.TEMP.WARN}°C)'
+              priority: HIGH
+              description: 'Superaquecimento do líquido de arrefecimento do motor diesel.'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000033'
+          name: 'Motor: Pressão do Óleo'
+          type: DEPENDENT
+          key: smartgen.motor.pressao_oleo
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: kPa
+          description: 'Pressão do óleo lubrificante em kPa (Reg 151).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.motor.pressao_oleo_kpa
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: motor
+          triggers:
+            - uuid: 'b1b2c3d4e5f640018001000000000009'
+              expression: 'min(/SmartGen HGM7120N Modbus TCP/smartgen.operacao.rodando,#2)=1 and max(/SmartGen HGM7120N Modbus TCP/smartgen.motor.pressao_oleo,#2)<{$SMARTGEN.OIL.MIN}'
+              name: 'Motor: Pressão do óleo baixa com motor em operação ({ITEM.LASTVALUE})'
+              priority: DISASTER
+              description: 'Pressão de lubrificação abaixo do mínimo seguro por 2 coletas consecutivas enquanto o motor está em funcionamento (filtra transiente de parada).'
+
+        - uuid: 'a1b2c3d4e5f640018001000000000034'
+          name: 'Motor: Nível de Combustível'
+          type: DEPENDENT
+          key: smartgen.motor.combustivel
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          units: '%'
+          description: 'Retornará 0% até que o sensor físico de nível seja instalado no tanque (Reg 153).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.motor.nivel_combustivel_pct
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: motor
+
+        - uuid: 'a1b2c3d4e5f640018001000000000035'
+          name: 'Motor: Horímetro Total (Horas)'
+          type: DEPENDENT
+          key: smartgen.motor.horimetro
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: FLOAT
+          units: h
+          description: 'Total acumulado de horas trabalhadas pelo motor em formato decimal (Regs 198-200).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.motor.horimetro_total_horas
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: motor
+
+        - uuid: 'a1b2c3d4e5f640018001000000000036'
+          name: 'Motor: Número Total de Partidas'
+          type: DEPENDENT
+          key: smartgen.motor.partidas
+          delay: '0'
+          history: 30d
+          trends: 365d
+          value_type: UNSIGNED
+          description: 'Contador acumulado de acionamentos de partida do motor (Reg 202).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.motor.numero_partidas
+          master_item:
+            key: 'coleta_hgm7120n.py[{HOST.CONN},{$SMARTGEN.PORT},{$SMARTGEN.SLAVE_ID}]'
+          tags:
+            - tag: component
+              value: motor
+
+      # ========================================================================
+      # TEMPLATE DASHBOARD NATIVO (ZABBIX 7.4 - WIDGETS GRAPH CLÁSSICOS)
+      # ========================================================================
+      dashboards:
+        - uuid: 'c1b2c3d4e5f640018001000000000001'
+          name: 'Motogerador SmartGen HGM7120N - Visão Geral'
+          display_period: '30'
+          auto_start: 'YES'
+          pages:
+            - name: 'Operação e Grandezas Elétricas'
+              widgets:
+                - type: graph
+                  name: 'Entrada: Tensões da Rede Elétrica (L1, L2, L3)'
+                  x: '0'
+                  'y': '0'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        name: 'Entrada: Tensões da Rede Elétrica (L1, L2, L3)'
+
+                - type: graph
+                  name: 'Saída: Tensões do Gerador (GEN L1, L2, L3)'
+                  x: '36'
+                  'y': '0'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        name: 'Saída: Tensões do Gerador (GEN L1, L2, L3)'
+
+                - type: graph
+                  name: 'Saída: Correntes do Gerador por Fase (Amperes)'
+                  x: '0'
+                  'y': '5'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        name: 'Saída: Correntes do Gerador por Fase (Amperes)'
+
+                - type: graph
+                  name: 'Saída: Potência Ativa (kW) e Aparente (kVA)'
+                  x: '36'
+                  'y': '5'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        name: 'Saída: Potência Ativa (kW) e Aparente (kVA)'
+
+                - type: graph
+                  name: 'Sistema DC: Tensão da Bateria (12V) e Alternador D+'
+                  x: '0'
+                  'y': '10'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        name: 'Sistema DC: Tensão da Bateria (12V) e Alternador D+'
+
+                - type: graph
+                  name: 'Motor: Temperatura da Água (°C) e Rotação (RPM)'
+                  x: '36'
+                  'y': '10'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        name: 'Motor: Temperatura da Água (°C) e Rotação (RPM)'
+
+                - type: item
+                  name: 'Modo de Operação'
+                  x: '0'
+                  'y': '15'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        key: smartgen.operacao.modo
+
+                - type: item
+                  name: 'Rotação Atual (RPM)'
+                  x: '18'
+                  'y': '15'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        key: smartgen.motor.rpm
+
+                - type: item
+                  name: 'Horímetro Total'
+                  x: '36'
+                  'y': '15'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        key: smartgen.motor.horimetro
+
+                - type: item
+                  name: 'Total de Partidas'
+                  x: '54'
+                  'y': '15'
+                  width: '18'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'SmartGen HGM7120N Modbus TCP'
+                        key: smartgen.motor.partidas
+
+      macros:
+        - macro: '{$SMARTGEN.BAT.MIN}'
+          value: '11.8'
+          description: 'Tensão mínima de alerta para banco de baterias de 12V'
+        - macro: '{$SMARTGEN.OIL.MIN}'
+          value: '150'
+          description: 'Pressão mínima de óleo em kPa com o motor em rotação nominal'
+        - macro: '{$SMARTGEN.PORT}'
+          value: '502'
+          description: 'Porta TCP Modbus do controlador'
+        - macro: '{$SMARTGEN.SLAVE_ID}'
+          value: '1'
+          description: 'Unit ID / Slave ID Modbus do controlador'
+        - macro: '{$SMARTGEN.TEMP.WARN}'
+          value: '92'
+          description: 'Temperatura máxima da água (°C) antes de disparar alerta'
+
+      valuemaps:
+        - uuid: 'e1b2c3d4e5f640018001000000000001'
+          name: 'SmartGen Alarme Estado'
+          mappings:
+            - value: '0'
+              newvalue: Normal
+            - value: '1'
+              newvalue: 'Alarme Ativo'
+        - uuid: 'e1b2c3d4e5f640018001000000000002'
+          name: 'SmartGen Estado Gerador'
+          mappings:
+            - value: '0'
+              newvalue: Parado
+            - value: '1'
+              newvalue: 'Em Operação'
+        - uuid: 'e1b2c3d4e5f640018001000000000003'
+          name: 'SmartGen Modo Operacao'
+          mappings:
+            - value: '0'
+              newvalue: Desconhecido
+            - value: '1'
+              newvalue: Stop
+            - value: '2'
+              newvalue: Manual
+            - value: '3'
+              newvalue: Auto
+            - value: '4'
+              newvalue: Teste
+        - uuid: 'e1b2c3d4e5f640018001000000000004'
+          name: 'SmartGen Status Comunicacao'
+          mappings:
+            - value: '0'
+              newvalue: Falha
+            - value: '1'
+              newvalue: Online
+
+  # ============================================================================
+  # GRÁFICOS NATIVOS DO TEMPLATE (VINCULADOS AOS WIDGETS DO DASHBOARD)
+  # ============================================================================
+  graphs:
+    - uuid: 'f1b2c3d4e5f640018001000000000001'
+      name: 'Entrada: Tensões da Rede Elétrica (L1, L2, L3)'
+      graph_items:
+        - color: 1E88E5
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.rede.tensao_fase_a
+        - sortorder: '1'
+          color: 43A047
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.rede.tensao_fase_b
+        - sortorder: '2'
+          color: FB8C00
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.rede.tensao_fase_c
+
+    - uuid: 'f1b2c3d4e5f640018001000000000002'
+      name: 'Saída: Tensões do Gerador (GEN L1, L2, L3)'
+      graph_items:
+        - color: 8E24AA
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.gerador.tensao_fase_a
+        - sortorder: '1'
+          color: 00ACC1
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.gerador.tensao_fase_b
+        - sortorder: '2'
+          color: E53935
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.gerador.tensao_fase_c
+
+    - uuid: 'f1b2c3d4e5f640018001000000000003'
+      name: 'Saída: Correntes do Gerador por Fase (Amperes)'
+      graph_items:
+        - color: D81B60
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.gerador.corrente_a
+        - sortorder: '1'
+          color: 3949AB
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.gerador.corrente_b
+        - sortorder: '2'
+          color: 00897B
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.gerador.corrente_c
+
+    - uuid: 'f1b2c3d4e5f640018001000000000004'
+      name: 'Saída: Potência Ativa (kW) e Aparente (kVA)'
+      graph_items:
+        - color: 2E7D32
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.gerador.potencia_ativa_total
+        - sortorder: '1'
+          color: F57C00
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.gerador.potencia_aparente_total
+
+    - uuid: 'f1b2c3d4e5f640018001000000000005'
+      name: 'Sistema DC: Tensão da Bateria (12V) e Alternador D+'
+      graph_items:
+        - color: 1565C0
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.motor.bateria_v
+        - sortorder: '1'
+          color: 7CB342
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.motor.alternador_v
+
+    - uuid: 'f1b2c3d4e5f640018001000000000006'
+      name: 'Motor: Temperatura da Água (°C) e Rotação (RPM)'
+      graph_items:
+        - color: E53935
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.motor.temp_agua
+        - sortorder: '1'
+          color: 5E35B1
+          yaxisside: RIGHT
+          calc_fnc: ALL
+          item:
+            host: 'SmartGen HGM7120N Modbus TCP'
+            key: smartgen.motor.rpm
